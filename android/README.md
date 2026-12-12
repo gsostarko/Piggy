@@ -3,9 +3,10 @@
 Offline Croatian-language companion for kolinje. The existing Flask application remains at the repository root; the mobile app is isolated in android/.
 
 ## Features
+- Burgundy minimalist UI, original Kolinje logo, 2.5-second in-app splash and ingredient pictograms.
 - No accounts, login, backend, MongoDB, or network dependency.
 - Create, edit, delete recipes with five percentage-based ingredients (grams per 100 g meat).
-- Add up to 20 weight entries in kg; calculate ingredients in grams and the total mixture.
+- Each weight entry is a separate batch. Automatically calculate ingredients in grams as the weight is entered; save the batch to the selected event and reset the weight while retaining the recipe and event. Event totals are informational.
 - Save individual weighings to named events, review event totals and delete records.
 - Historical weighings retain their recipe snapshot after edits.
 - Export PDF, UTF-8 CSV and JSON backup with Android's system document picker. The lightweight PDF uses ASCII transliteration; CSV and JSON preserve Croatian characters.

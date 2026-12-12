@@ -5,12 +5,14 @@ from copy import deepcopy
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.graphics import Color, RoundedRectangle
+from kivy.graphics import Color, RoundedRectangle, Line, Ellipse
 from kivy.metrics import dp, sp
 from kivy.utils import platform
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
+from kivy.uix.image import Image
+from kivy.uix.widget import Widget
 from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.spinner import Spinner
@@ -19,12 +21,12 @@ from kivy.uix.textinput import TextInput
 from core import SPICES, Store, recipe, weighing, totals
 from reports import pdf_report, csv_report
 
-BG = (0.96, 0.95, 0.92, 1)
-INK = (0.15, 0.20, 0.17, 1)
-MUTED = (0.32, 0.37, 0.33, 1)
-GREEN = (0.12, 0.32, 0.24, 1)
+BG = (0.988, 0.980, 0.969, 1)
+INK = (0.14, 0.12, 0.13, 1)
+MUTED = (0.49, 0.43, 0.41, 1)
+GREEN = (0.46, 0.14, 0.23, 1)
 WHITE = (1, 1, 1, 1)
-PALE = (0.88, 0.91, 0.86, 1)
+PALE = (0.96, 0.91, 0.91, 1)
 RED = (0.58, 0.20, 0.16, 1)
 
 
@@ -86,8 +88,63 @@ def kg(n):
     return f"{n / 1000:,.3f}".rstrip("0").rstrip(".").replace(",", " ").replace(".", ",")
 
 
+LOGO = str(Path(__file__).parent / "assets" / "logo.png")
+SPICE_COLORS = [(0.39,0.48,0.54,1),(0.40,0.34,0.31,1),(0.76,0.24,0.21,1),(0.76,0.42,0.22,1),(0.51,0.44,0.57,1)]
+
+
+class SpiceIcon(Widget):
+    """Small scalable ingredient pictograms; no emoji/font dependency."""
+    def __init__(self, index, **kwargs):
+        super().__init__(size_hint=(None,None), size=(dp(34),dp(34)), **kwargs)
+        self.index=index
+        self.bind(pos=self.draw, size=self.draw)
+        self.draw()
+
+    def draw(self,*_):
+        self.canvas.clear()
+        x,y=self.pos
+        s=min(self.width,self.height)/24
+        c=SPICE_COLORS[self.index]
+        def p(*coords):
+            return [((x if i%2==0 else y)+s*v) for i,v in enumerate(coords)]
+        def path(*coords,close=False):
+            Line(points=p(*coords),width=dp(1.2),close=close)
+        def ellipse(a,b,w,h):
+            Line(ellipse=(x+a*s,y+b*s,w*s,h*s),width=dp(1.1))
+        with self.canvas:
+            Color(*(tuple(0.90+0.10*v for v in c[:3])+(1,)))
+            RoundedRectangle(pos=self.pos,size=self.size,radius=[dp(8)])
+            Color(*c)
+            if self.index in (0,1):
+                path(7,4,17,4,15,15,9,15,close=True)
+                path(9,15,9,19,15,19,15,15)
+                for a,b in [(11,17),(13,17),(10,9),(14,7)]:
+                    Ellipse(pos=(x+a*s,y+b*s),size=(s,s))
+                if self.index==1: path(12,19,12,21)
+            elif self.index==2:
+                path(4,4,9,8,12,16,16,19,19,17,19,13,16,9,11,6,4,4)
+                path(16,19,18,22,21,22)
+            elif self.index==3:
+                path(12,19,8,20,5,17,4,12,5,7,8,5,12,6,16,5,19,7,20,12,19,17,16,20,12,19)
+                path(12,19,13,22,15,22)
+                path(12,18,11,12,12,6)
+            else:
+                path(12,21,11,17,7,14,4,10,5,6,9,4,12,5,15,4,19,6,20,10,17,14,13,17,12,21)
+                path(12,17,9,12,9,8,12,5,15,8,15,12,12,17)
+
+
+def spice_row(index, value, height=39):
+    row=box(False,height=height,spacing=8)
+    row.add_widget(SpiceIcon(index))
+    row.add_widget(label(SPICES[index],15,height))
+    amount=label(value,17,height,GREEN,True,"right")
+    amount.size_hint_x=0.60
+    row.add_widget(amount)
+    return row,amount
+
+
 class PiggyApp(App):
-    title = "Piggy"
+    title = "Kolinje"
 
     def build(self):
         Window.clearcolor = BG
@@ -102,7 +159,9 @@ class PiggyApp(App):
         except ValueError as exc:
             self.root_box.add_widget(label(str(exc), height=140))
             return self.root_box
-        self.show("calc")
+        self.root_box.add_widget(Image(source=LOGO,fit_mode="contain",size_hint=(0.68,0.68),pos_hint={"center_x":0.5}))
+        self.root_box.add_widget(label("Učitavanje…",14,44,MUTED,align="center"))
+        Clock.schedule_once(lambda dt:self.show("calc"),2.5)
         return self.root_box
 
     def on_pause(self):
@@ -111,7 +170,7 @@ class PiggyApp(App):
     def notify(self, message):
         content = box(padding=14)
         content.add_widget(label(message, height=100, align="center"))
-        p = Popup(title="Piggy", content=content, size_hint=(0.9,None), height=dp(220), auto_dismiss=True)
+        p = Popup(title="Kolinje", content=content, size_hint=(0.9,None), height=dp(220), auto_dismiss=True)
         content.add_widget(button("U redu", p.dismiss))
         p.open()
 
@@ -137,9 +196,9 @@ class PiggyApp(App):
 
     def shell(self, title, subtitle):
         self.root_box.clear_widgets()
-        header = paint(box(height=78, padding=14, spacing=1), GREEN, 0)
-        header.add_widget(label("PIGGY  /  KOLINJE", 12, 18, WHITE, True))
-        header.add_widget(label(title, 24, 30, WHITE, True))
+        header = paint(box(False,height=82,padding=12,spacing=8), WHITE, 0)
+        header.add_widget(label(title,24,55,INK,True))
+        header.add_widget(Image(source=LOGO,fit_mode="contain",size_hint_x=None,width=dp(68)))
         self.root_box.add_widget(header)
         scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
         self.body = box(padding=14, spacing=12)
@@ -174,108 +233,117 @@ class PiggyApp(App):
         return s, mapping
 
     def calculator(self, preselected=None, event_id=None):
-        b = self.shell("Novo vaganje", "Odaberite recept i unesite težinu mesa u kilogramima.")
-        recipes = self.store.data["recipes"]
-        events = self.store.data["events"]
+        b=self.shell("Novo vaganje","Svaka šarža ima vlastiti izračun začina.")
+        recipes=self.store.data["recipes"]
+        events=self.store.data["events"]
         if not recipes:
             c=card()
             c.add_widget(label("Nema spremljenih recepata",18,38,bold=True))
-            c.add_widget(label("Dodajte svoj recept za prvo vaganje.",14,44,MUTED))
-            c.add_widget(button("+ Novi recept",lambda: self.recipe_form()))
+            c.add_widget(button("+ Novi recept",lambda:self.recipe_form()))
             b.add_widget(c)
             return
         c=card()
-        c.add_widget(label("01  RECEPT",13,25,MUTED,True))
-        self.rspinner, rmap = self.select_item(recipes,"Odaberi recept",preselected or recipes[0]["id"])
-        c.add_widget(self.rspinner)
-        b.add_widget(c)
-        c=card()
-        c.add_widget(label("02  TEŽINA MESA (kg)",13,25,MUTED,True))
-        weights = []
-        weightbox = box(spacing=6)
-        c.add_widget(weightbox)
-        result = card()
-        status = label("Unesite težinu i izračunajte.",14,38,MUTED)
-        result.add_widget(status)
-        pending = [None]
-        save = button("Spremi vaganje", lambda: self.guard(save_batch))
-        save.disabled = True
-        def invalidate(*_):
-            pending[0] = None
-            save.disabled = True
-            result.clear_widgets()
-            result.add_widget(status)
-        def add_weight():
-            if len(weights) >= 20:
-                self.notify("Najviše 20 unosa po vaganju.")
-                return
-            f = field("0,00 kg", numeric=True)
-            row=box(False,height=49,spacing=6)
-            row.add_widget(f)
-            def remove():
-                if len(weights)>1:
-                    weights.remove(f)
-                    weightbox.remove_widget(row)
-                    invalidate()
-                else:
-                    f.text=""
-            minus=button("−",remove,False,height=49)
-            minus.size_hint_x=None
-            minus.width=dp(48)
-            row.add_widget(minus)
-            weightbox.add_widget(row)
-            weights.append(f)
-            f.bind(text=invalidate)
-            invalidate()
-        add_weight()
-        c.add_widget(button("+ Dodaj težinu",add_weight,False))
-        b.add_widget(c)
-        self.rspinner.bind(text=invalidate)
-        def run_calc():
-            rid=rmap.get(self.rspinner.text)
-            rec=next(r for r in recipes if r["id"]==rid)
-            batch=weighing(rec,[f.text for f in weights])
-            pending[0]=batch
-            result.clear_widgets()
-            result.add_widget(label("03  IZRAČUN SASTOJAKA",13,28,MUTED,True))
-            result.add_widget(label(f'Meso  {kg(batch["meat_g"])} kg',22,36,GREEN,True))
-            for spice, amount in zip(SPICES,batch["spices_g"]):
-                row=box(False,height=34)
-                row.add_widget(label(spice,15,34))
-                row.add_widget(label(fmt(amount)+" g",17,34,GREEN,True,"right"))
-                result.add_widget(row)
-            result.add_widget(label(f'Ukupna smjesa  {kg(batch["total_g"])} kg',17,42,GREEN,True))
-            save.disabled=False
-        b.add_widget(button("Izračunaj sastojke",lambda: self.guard(run_calc)))
-        b.add_widget(result)
-        c=card()
-        c.add_widget(label("04  SPREMI U KOLINJE",13,25,MUTED,True))
-        if events:
-            espinner, emap = self.select_item(events,"Odaberi kolinje",event_id or events[-1]["id"])
-            c.add_widget(espinner)
-        else:
-            espinner,emap=None,{}
-            c.add_widget(label("Prvo dodajte događaj kolinja.",14,38,MUTED))
-        event_name=field("Naziv novog kolinja")
+        c.add_widget(label("KOLINJE",12,22,MUTED,True))
+        espinner,emap=self.select_item(events,"Odaberi kolinje",event_id or (events[-1]["id"] if events else None))
+        c.add_widget(espinner)
+        event_name=field("Naziv novog kolinja (po potrebi)")
         c.add_widget(event_name)
-        c.add_widget(label("Novi naziv ima prednost nad odabirom.",12,28,MUTED))
-        def save_batch():
-            if pending[0] is None:
-                raise ValueError("Prvo izračunajte sastojke.")
-            eid=emap.get(espinner.text) if espinner else None
+        c.add_widget(label("RECEPT",12,22,MUTED,True))
+        rspinner,rmap=self.select_item(recipes,"Odaberi recept",preselected or recipes[0]["id"])
+        c.add_widget(rspinner)
+        b.add_widget(c)
+        c=card()
+        batch_title=label("ŠARŽA 1 · TEŽINA MESA (kg)",13,28,MUTED,True)
+        c.add_widget(batch_title)
+        weight=field("0,00 kg",numeric=True)
+        c.add_widget(weight)
+        b.add_widget(c)
+        result=card()
+        result.add_widget(label("ZAČINI ZA OVU ŠARŽU",13,25,MUTED,True))
+        values=[]
+        for i in range(len(SPICES)):
+            row,value=spice_row(i,"—")
+            result.add_widget(row)
+            values.append(value)
+        mix=label("Smjesa ove šarže: —",16,38,GREEN,True)
+        result.add_widget(mix)
+        b.add_widget(result)
+        note=label("",13,30,MUTED)
+        pending=[None]
+        def current_event():
             if event_name.text.strip():
-                eid=self.store.add_event(event_name.text, pending[0])
+                return None
+            return emap.get(espinner.text)
+        def recalc(*_):
+            pending[0]=None
+            try:
+                rec=next(r for r in recipes if r["id"]==rmap.get(rspinner.text))
+                pending[0]=weighing(rec,[weight.text])
+            except (ValueError,StopIteration):
+                pass
+            for i,v in enumerate(values):
+                v.text=fmt(pending[0]["spices_g"][i])+" g" if pending[0] else "—"
+            mix.text="Smjesa ove šarže: "+kg(pending[0]["total_g"])+" kg" if pending[0] else "Smjesa ove šarže: —"
+            save.disabled=not bool(pending[0] and (current_event() or event_name.text.strip()))
+        def save_batch():
+            recalc()
+            if not pending[0]:
+                raise ValueError("Unesite ispravnu težinu mesa.")
+            eid=current_event()
+            batch=pending[0]
+            if event_name.text.strip():
+                eid=self.store.add_event(event_name.text,batch)
             elif eid:
-                self.store.add_batch(eid,pending[0])
+                self.store.add_batch(eid,batch)
             else:
                 raise ValueError("Odaberite ili dodajte kolinje.")
-            pending[0]=None
-            save.disabled=True
-            self.tab="events"
-            self.event_detail(eid)
-            self.notify("Vaganje je spremljeno.")
-        c.add_widget(save)
-        b.add_widget(c)
+            # Keep both the event and recipe selected, reset only the current batch.
+            es=self.store.event(eid)
+            display=f'{es["name"]} · {eid[:6]}'
+            if display not in emap:
+                emap[display]=eid
+                espinner.values=list(emap)
+            event_name.text=""
+            espinner.text=display
+            weight.text=""
+            refresh_summary()
+            recalc()
+            note.text=f'Šarža {len(es["batches"])} spremljena.'
+            weight.focus=True
+        save=button("Spremi šaržu i dodaj novu +",lambda:self.guard(save_batch))
+        b.add_widget(save)
+        b.add_widget(note)
+        summary=card()
+        summary.add_widget(label("UKUPNO SPREMLJENO",13,25,MUTED,True))
+        summary_meat=label("0 kg mesa",23,40,GREEN,True)
+        summary.add_widget(summary_meat)
+        summary_details=box(spacing=4)
+        summary_open=[False]
+        def refresh_summary(*_):
+            eid=current_event()
+            batches=self.store.event(eid)["batches"] if eid else []
+            t=totals(batches)
+            batch_title.text=f"ŠARŽA {len(batches)+1} · TEŽINA MESA (kg)"
+            summary_meat.text=f'{kg(t["meat_g"])} kg mesa · {len(batches)} šarži'
+            summary_details.clear_widgets()
+            if summary_open[0]:
+                for i,value in enumerate(t["spices_g"]):
+                    summary_details.add_widget(spice_row(i,fmt(value)+" g")[0])
+                summary_details.add_widget(label(f'Ukupna smjesa: {kg(t["total_g"])} kg',15,36,GREEN,True))
+                for i,batch in enumerate(batches,1):
+                    summary_details.add_widget(label(f'Šarža {i} · {kg(batch["meat_g"])} kg',14,30,MUTED))
+        def toggle():
+            summary_open[0]=not summary_open[0]
+            refresh_summary()
+        summary.add_widget(button("Ukupni začini i spremljene šarže",toggle,False))
+        summary.add_widget(summary_details)
+        b.add_widget(summary)
+        weight.bind(text=recalc)
+        rspinner.bind(text=recalc)
+        espinner.bind(text=lambda *_:(refresh_summary(),recalc()))
+        event_name.bind(text=lambda *_:(refresh_summary(),recalc()))
+        refresh_summary()
+        recalc()
 
     def recipes(self):
         b=self.shell("Recepti","Omjeri su postotak mase mesa (g na 100 g).")
@@ -283,8 +351,8 @@ class PiggyApp(App):
         for rec in self.store.data["recipes"]:
             c=card()
             c.add_widget(label(rec["name"],20,40,bold=True))
-            for spice,rate in zip(SPICES,rec["rates"]):
-                c.add_widget(label(f"{spice}: {rate:g} %",14,25,MUTED))
+            for i,rate in enumerate(rec["rates"]):
+                c.add_widget(spice_row(i,f"{rate:g} %")[0])
             row=box(False,height=48)
             row.add_widget(button("Vaganje",lambda r=rec: self.open_calc(r["id"])))
             row.add_widget(button("Uredi",lambda r=rec: self.recipe_form(r),False))
@@ -350,16 +418,16 @@ class PiggyApp(App):
         c=card()
         c.add_widget(label(f'{kg(t["meat_g"])} kg mesa',23,42,GREEN,True))
         c.add_widget(label(f'{len(e["batches"])} vaganja · {kg(t["total_g"])} kg smjese',15,38,MUTED))
-        for spice,amount in zip(SPICES,t["spices_g"]):
-            c.add_widget(label(f'{spice}: {fmt(amount)} g',15,28))
+        for i,amount in enumerate(t["spices_g"]):
+            c.add_widget(spice_row(i,fmt(amount)+" g")[0])
         b.add_widget(c)
         b.add_widget(button("+ Novo vaganje",lambda:self.open_calc(event_id=eid)))
         for i,batch in enumerate(e["batches"],1):
             c=card()
-            c.add_widget(label(f'{i}. {batch["recipe"]["name"]}',17,38,bold=True))
+            c.add_widget(label(f'Šarža {i} · {batch["recipe"]["name"]}',17,38,bold=True))
             c.add_widget(label(f'{kg(batch["meat_g"])} kg mesa',15,28,GREEN,True))
-            for spice,rate,amount in zip(SPICES,batch["recipe"]["rates"],batch["spices_g"]):
-                c.add_widget(label(f'{spice}  ({rate:g} %)  {fmt(amount)} g',14,27,MUTED))
+            for i,amount in enumerate(batch["spices_g"]):
+                c.add_widget(spice_row(i,fmt(amount)+" g")[0])
             def remove(bid=batch["id"]):
                 self.store.remove_batch(eid,bid)
                 self.event_detail(eid)

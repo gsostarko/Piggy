@@ -12,6 +12,16 @@ class PiggyTests(unittest.TestCase):
         self.assertEqual(r["spices_g"],[250,37.5,25,62.5,50])
         self.assertEqual(r["total_g"],12925)
 
+    def test_batches_are_independent(self):
+        r=recipe("Test",[2,.3,.2,.5,.4])
+        first=weighing(r,["7.5"])
+        second=weighing(r,["5"])
+        self.assertEqual(first["spices_g"],[150,22.5,15,37.5,30])
+        self.assertEqual(second["spices_g"],[100,15,10,25,20])
+        self.assertEqual(totals([first,second])["spices_g"],[250,37.5,25,62.5,50])
+        self.assertEqual(totals([first,second])["total_g"],12925)
+        self.assertNotEqual(first["id"],second["id"])
+
     def test_invalid(self):
         for v in ("-1","nan","inf","0",""):
             with self.assertRaises(ValueError):
