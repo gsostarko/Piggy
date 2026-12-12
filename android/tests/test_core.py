@@ -1,0 +1,49 @@
+import tempfile
+import unittest
+from pathlib import Path
+from core import calculate, recipe, weighing, totals, Store
+from reports import pdf_report, csv_report
+
+
+class PiggyTests(unittest.TestCase):
+    def test_formula(self):
+        r=calculate(["7,5","5"],[2,0.3,0.2,0.5,0.4])
+        self.assertEqual(r["meat_g"],12500)
+        self.assertEqual(r["spices_g"],[250,37.5,25,62.5,50])
+        self.assertEqual(r["total_g"],12925)
+
+    def test_invalid(self):
+        for v in ("-1","nan","inf","0",""):
+            with self.assertRaises(ValueError):
+                calculate([v],[2,0,0,0,0])
+
+    def test_persistence_snapshot_and_report(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"piggy.json"
+            s=Store(p)
+            r=recipe("Test",[2,0,0,0,0])
+            s.put_recipe(r)
+            eid=s.add_event("Kolinje")
+            b=weighing(r,["1"])
+            s.add_batch(eid,b)
+            s.put_recipe(recipe("Edited",[3,0,0,0,0],r["id"]))
+            s=Store(p)
+            e=s.event(eid)
+            self.assertEqual(e["batches"][0]["recipe"]["rates"][0],2)
+            self.assertEqual(totals(e["batches"])["spices_g"][0],20)
+            self.assertTrue(pdf_report(e).startswith(b"%PDF-1.4"))
+            self.assertIn(b"UKUPNO",csv_report(e))
+            s.remove_batch(eid,b["id"])
+            self.assertEqual(Store(p).event(eid)["batches"],[])
+
+    def test_corrupt_storage_is_preserved(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"piggy.json"
+            p.write_text("invalid")
+            with self.assertRaises(ValueError):
+                Store(p)
+            self.assertEqual(p.read_text(),"invalid")
+
+
+if __name__=="__main__":
+    unittest.main()
