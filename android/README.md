@@ -26,7 +26,7 @@ Install Buildozer and its Linux dependencies using https://buildozer.readthedocs
 cd android
 buildozer android debug
 ```
-The APK is written to bin/. Install with adb install -r path-to.apk or transfer it to your device and allow installation from the chosen source. The debug build is for testing, not Play Store distribution. The project targets API 35, min API 23 (Android 6), ARM64 and ARMv7. Samsung S23/S24/A54 are ARM64 devices. Actual installation and layout on these devices must be verified; x86 Android devices are not included.
+The APK is written to bin/. Install with adb install -r path-to.apk or transfer it to your device and allow installation from the chosen source. The debug build is for testing, not Play Store distribution. The project targets API 35, min API 24 (Android 7), ARM64 and ARMv7. Samsung S23/S24/A54 are ARM64 devices. Actual installation and layout on these devices must be verified; x86 Android devices are not included.
 
 ## Notes
 The source is a first Kivy port, not a certified Android build. Android system export, keyboard, layout and lifecycle need physical-device testing. Formula matches the old app (meat grams × recipe percentage / 100), with explicit half-up rounding to 0.1 g. Users supply their own appropriate recipes. No food-safety claims.
