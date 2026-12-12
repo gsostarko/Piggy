@@ -68,12 +68,24 @@ jobs:
           mkdir -p "$sdk"
           manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$manager"
-          "$manager" --sdk_root="$sdk" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          # Respect the existing android.accept_sdk_license setting in buildozer.spec.
+          # Reuse the runner's accepted SDK licenses in the isolated SDK root.
+          if [ -d "$ANDROID_HOME/licenses" ]; then
+            cp -a "$ANDROID_HOME/licenses" "$sdk/"
+          fi
+          # Avoid yes | sdkmanager failing due to SIGPIPE under bash pipefail.
+          (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --licenses)
+          "$manager" --sdk_root="$sdk" --channel=0 --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
           test -x "$sdk/build-tools/36.0.0/aidl"
           test -x "$sdk/build-tools/36.0.0/apksigner"
           # Buildozer expects the legacy tools/bin location.
           mkdir -p "$sdk/tools/bin"
-          ln -sf "$manager" "$sdk/tools/bin/sdkmanager"
+          printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$manager" > "$sdk/tools/bin/sdkmanager"
+          chmod +x "$sdk/tools/bin/sdkmanager"
+          "$sdk/build-tools/36.0.0/aidl" --version || test -x "$sdk/build-tools/36.0.0/aidl"
+          "$sdk/build-tools/36.0.0/apksigner" version
+          test -f "$sdk/platforms/android-36/android.jar"
+          test -x "$sdk/platform-tools/adb"
           # Prevent automatic selection of unavailable preview build tools.
           python - <<'PY'
           from pathlib import Path
