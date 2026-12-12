@@ -1,7 +1,8 @@
 import tempfile
 import unittest
 from pathlib import Path
-from core import calculate, recipe, weighing, totals, Store
+from core import calculate, recipe, weighing, totals, Store, validate_backup
+import json
 from reports import pdf_report, csv_report, history_pdf
 
 
@@ -21,6 +22,37 @@ class PiggyTests(unittest.TestCase):
         self.assertEqual(totals([first,second])["spices_g"],[250,37.5,25,62.5,50])
         self.assertEqual(totals([first,second])["total_g"],12925)
         self.assertNotEqual(first["id"],second["id"])
+
+    def test_weight_expression(self):
+        r=recipe("Test",[2,.3,.2,.5,.4])
+        for expression in ("3.5 + 3 + 4","3,5+3+4"):
+            b=weighing(r,[expression])
+            self.assertEqual(b["meat_g"],10500)
+            self.assertEqual(b["spices_g"],[210,31.5,21,52.5,42])
+        for expression in ("3+","3++4","-3+4","3*4","1e3","0+0","__import__('os')"):
+            with self.assertRaises(ValueError):
+                weighing(r,[expression])
+
+    def test_restore_backup(self):
+        with tempfile.TemporaryDirectory() as d:
+            s=Store(Path(d)/"piggy.json")
+            r=recipe("Test",[2,0,0,0,0])
+            s.put_recipe(r)
+            eid=s.add_event("Kolinje",weighing(r,["3+4"]))
+            raw=json.dumps(s.data).encode()
+            s.remove_event(eid)
+            s.restore(raw)
+            self.assertEqual(Store(s.path).event(eid)["batches"][0]["meat_g"],7000)
+            self.assertTrue(s.path.with_name("piggy-before-import.json").exists())
+            original=s.path.read_bytes()
+            for bad in (b"{}",b"invalid",b'{"version":2,"recipes":[],"events":[]}'):
+                with self.assertRaises(ValueError):
+                    s.restore(bad)
+                self.assertEqual(s.path.read_bytes(),original)
+            broken=json.loads(raw)
+            broken["events"][0]["batches"][0]["spices_g"]=[1]
+            with self.assertRaises(ValueError):
+                validate_backup(json.dumps(broken).encode())
 
     def test_invalid(self):
         for v in ("-1","nan","inf","0",""):

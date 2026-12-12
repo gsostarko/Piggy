@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
+import re
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -46,10 +47,21 @@ def recipe(title, percentages, ident=None):
             "rates": [float(number(x, 100)) for x in percentages]}
 
 
+def weight_sum(value):
+    """Only decimal weights separated by plus; never evaluate arbitrary code."""
+    value = str(value).strip()
+    if not value or len(value) > 1024:
+        raise ValueError("Unesite težinu ili zbroj težina.")
+    parts = value.split("+")
+    if len(parts) > 100 or any(not re.fullmatch(r"(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)", p.strip()) for p in parts):
+        raise ValueError("Unesite npr. 3,5 + 3 + 4.")
+    return number(sum((number(p) for p in parts), Decimal(0)))
+
+
 def calculate(weights_kg, rates):
     if len(rates) != len(SPICES):
         raise ValueError("Recept nije ispravan.")
-    weights = [number(x) for x in weights_kg if str(x).strip()]
+    weights = [weight_sum(x) for x in weights_kg if str(x).strip()]
     meat = sum(weights, Decimal(0)) * 1000
     if meat <= 0:
         raise ValueError("Unesite količinu mesa veću od nule.")
@@ -69,24 +81,80 @@ def totals(batches):
     return {"meat_g": meat, "spices_g": spices, "total_g": rounded(meat + sum(spices))}
 
 
+MAX_BACKUP_BYTES = 16 * 1024 * 1024
+
+
+def validate_backup(raw):
+    """Validate all fields before replacing any local data."""
+    try:
+        if len(raw) > MAX_BACKUP_BYTES:
+            raise ValueError()
+        d = json.loads(raw.decode("utf-8-sig"))
+        if type(d["version"]) is not int or d["version"] != 1:
+            raise ValueError()
+        if not isinstance(d["recipes"], list) or not isinstance(d["events"], list):
+            raise ValueError()
+        def ident(v):
+            if not isinstance(v, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", v):
+                raise ValueError()
+            return v
+        def date(v):
+            if not isinstance(v, str):
+                raise ValueError()
+            datetime.fromisoformat(v)
+        def numeric(v, maximum=20000000000):
+            if type(v) not in (int, float):
+                raise ValueError()
+            return number(v, maximum)
+        def check_recipe(r):
+            ident(r["id"])
+            name(r["name"])
+            if not isinstance(r["rates"], list) or len(r["rates"]) != len(SPICES):
+                raise ValueError()
+            for v in r["rates"]:
+                numeric(v, 100)
+        def unique(v, seen):
+            if v in seen:
+                raise ValueError()
+            seen.add(v)
+        recipe_ids, event_ids, batch_ids = set(), set(), set()
+        for r in d["recipes"]:
+            check_recipe(r)
+            unique(r["id"], recipe_ids)
+        for e in d["events"]:
+            unique(ident(e["id"]), event_ids)
+            name(e["name"])
+            date(e["created"])
+            if not isinstance(e["batches"], list):
+                raise ValueError()
+            for b in e["batches"]:
+                unique(ident(b["id"]), batch_ids)
+                date(b["created"])
+                check_recipe(b["recipe"])
+                meat = numeric(b["meat_g"])
+                if meat < 0:
+                    raise ValueError()
+                if not isinstance(b["spices_g"], list) or len(b["spices_g"]) != len(SPICES):
+                    raise ValueError()
+                for v in b["spices_g"]:
+                    numeric(v)
+                total = numeric(b["total_g"])
+                if abs(total - meat - sum((numeric(v) for v in b["spices_g"]), Decimal(0))) > Decimal("0.1"):
+                    raise ValueError()
+        # Reject NaN/Infinity even in unknown fields.
+        json.dumps(d, allow_nan=False)
+        return d
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+        raise ValueError("Neispravna ili nepodržana JSON sigurnosna kopija.") from None
+
+
 class Store:
     def __init__(self, path):
         self.path = Path(path)
         self.data = {"version": 1, "recipes": [], "events": []}
         if self.path.exists():
             try:
-                loaded = json.loads(self.path.read_text(encoding="utf-8"))
-                if loaded["version"] != 1 or not all(isinstance(loaded[k], list) for k in ("recipes", "events")):
-                    raise ValueError("Nepodržan format.")
-                for rec in loaded["recipes"]:
-                    recipe(rec["name"], rec["rates"], rec["id"])
-                for event in loaded["events"]:
-                    name(event["name"])
-                    for batch in event["batches"]:
-                        recipe(batch["recipe"]["name"], batch["recipe"]["rates"], batch["recipe"]["id"])
-                        number(batch["meat_g"], 20000000000)
-                        if len(batch["spices_g"]) != 5:
-                            raise ValueError("Neispravno vaganje.")
+                loaded = validate_backup(self.path.read_bytes())
                 self.data = loaded
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 raise ValueError("Podaci se ne mogu učitati. Izvorna datoteka nije promijenjena.") from exc
@@ -102,6 +170,19 @@ class Store:
             os.fsync(file.fileno())
         os.replace(tmp, self.path)
         self.data = candidate
+
+    def restore(self, raw):
+        loaded = validate_backup(raw)
+        # Keep a local recovery copy before replacing the current database.
+        if self.path.exists():
+            recovery = self.path.with_name("piggy-before-import.json")
+            temporary = recovery.with_suffix(".tmp")
+            temporary.write_bytes(self.path.read_bytes())
+            os.replace(temporary, recovery)
+        def op(d):
+            d.clear()
+            d.update(loaded)
+        self.change(op)
 
     def put_recipe(self, rec):
         def op(d):

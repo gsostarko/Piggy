@@ -46,6 +46,17 @@ jobs:
           python -m pip freeze
           java -version
           df -h /
+      - name: Prepare padded splash asset
+        run: |
+          python -m pip install 'Pillow==11.3.0'
+          python - <<'PY'
+          from PIL import Image
+          logo = Image.open("assets/logo.png").convert("RGBA")
+          logo.thumbnail((640,640),Image.Resampling.LANCZOS)
+          splash = Image.new("RGBA",(1000,1000),(255,255,255,255))
+          splash.alpha_composite(logo,((1000-logo.width)//2,(1000-logo.height)//2))
+          splash.convert("RGB").save("assets/presplash.png")
+          PY
       - name: Run unit tests and validate build configuration
         run: |
           python -m compileall -q main.py core.py reports.py
@@ -61,6 +72,7 @@ jobs:
           assert a["android.api"] == "36" and a["android.ndk"] == "29"
           assert set(x.strip() for x in a["android.archs"].split(",")) == {"arm64-v8a", "armeabi-v7a"}
           assert Path(a["icon.filename"]).is_file(), "Missing application logo"
+          assert Path(a["presplash.filename"]).is_file(), "Missing padded splash"
           PY
       - name: Install stable Android SDK packages
         run: |

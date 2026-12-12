@@ -20,7 +20,7 @@ from kivy.uix.spinner import Spinner, SpinnerOption
 from kivy.uix.dropdown import DropDown
 from kivy.uix.textinput import TextInput
 
-from core import SPICES, Store, recipe, weighing, totals
+from core import SPICES, Store, recipe, weighing, totals, validate_backup, MAX_BACKUP_BYTES
 from reports import pdf_report, csv_report, history_pdf
 
 BG = (0.988, 0.980, 0.969, 1)
@@ -69,8 +69,32 @@ def button(text, action, primary=True, height=48, color=None):
     return w
 
 
+class ReopenTextInput(TextInput):
+    """Android may dismiss the IME without clearing Kivy focus."""
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos) and not self.disabled and not self.readonly and self.focus and platform == "android":
+            Clock.schedule_once(self.reopen_keyboard, 0)
+        return super().on_touch_down(touch)
+
+    def reopen_keyboard(self, *_):
+        if not self.focus or platform != "android":
+            return
+        from android.runnable import run_on_ui_thread
+        from jnius import autoclass
+        @run_on_ui_thread
+        def show():
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            manager = activity.getSystemService("input_method")
+            view = activity.getCurrentFocus() or activity.getWindow().getDecorView()
+            manager.showSoftInput(view, 1)
+        # SDL's own keyboard API also restarts text input after Back.
+        if hasattr(Window, "show_keyboard"):
+            Window.show_keyboard()
+        show()
+
+
 def field(hint, value="", numeric=False):
-    w = TextInput(text=str(value), hint_text=hint, multiline=False, size_hint_y=None,
+    w = ReopenTextInput(text=str(value), hint_text=hint, multiline=False, size_hint_y=None,
                   height=dp(49), font_size=sp(17), padding=[dp(12),dp(12),dp(12),dp(8)],
                   background_normal="", background_active="", background_color=WHITE,
                   foreground_color=INK, cursor_color=GREEN, hint_text_color=MUTED,
@@ -237,12 +261,14 @@ class PiggyApp(App):
 
     def build(self):
         Window.clearcolor = BG
-        Window.softinput_mode = "below_target"
+        Window.softinput_mode = "resize"
+        Window.bind(on_keyboard=self.handle_keyboard)
         if platform not in ("android", "ios"):
             Window.size = (420, 820)
         self.root_box = BoxLayout(orientation="vertical")
         self.tab = "calc"
         self.pending_export = None
+        self.pending_import = False
         try:
             self.store = Store(Path(self.user_data_dir) / "piggy.json")
         except ValueError as exc:
@@ -251,6 +277,15 @@ class PiggyApp(App):
         self.show("calc")
         Clock.schedule_once(lambda dt:self.apply_system_ui(),0)
         return self.root_box
+
+    def handle_keyboard(self, window, key, *_):
+        if key == 27 and hasattr(self, "root_box"):
+            focused = [w for w in self.root_box.walk() if isinstance(w, TextInput) and w.focus]
+            if focused:
+                for w in focused:
+                    w.focus = False
+                return True
+        return False
 
     def on_pause(self):
         return True
@@ -312,6 +347,9 @@ class PiggyApp(App):
         p.open()
 
     def shell(self, title, subtitle):
+        for w in self.root_box.walk():
+            if isinstance(w, TextInput):
+                w.focus = False
         self.root_box.clear_widgets()
         header = paint(box(False,height=82,padding=12,spacing=8), WHITE, 0)
         header.add_widget(label(title,24,55,INK,True))
@@ -371,8 +409,11 @@ class PiggyApp(App):
         c=card()
         batch_title=label("VAGANJE 1 · TEŽINA MESA (kg)",13,28,MUTED,True)
         c.add_widget(batch_title)
-        weight=field("0,00 kg",numeric=True)
+        weight=field("Npr. 3,5 + 3 + 4")
         c.add_widget(weight)
+        weight_total=label("Ukupno mesa: —",16,32,GREEN,True)
+        c.add_widget(weight_total)
+        c.add_widget(label("Zbroj pojedinačnih mjerenja u kg",12,25,MUTED))
         b.add_widget(c)
         result=card()
         result.add_widget(label("ZAČINI ZA OVO VAGANJE",13,25,MUTED,True))
@@ -397,6 +438,7 @@ class PiggyApp(App):
                 pending[0]=weighing(rec,[weight.text])
             except (ValueError,StopIteration):
                 pass
+            weight_total.text="Ukupno mesa: "+kg(pending[0]["meat_g"])+" kg" if pending[0] else ("Provjerite unos težine" if weight.text.strip() else "Ukupno mesa: —")
             for i,v in enumerate(values):
                 v.text=fmt(pending[0]["spices_g"][i])+" g" if pending[0] else "—"
             mix.text="Smjesa ovog vaganja: "+kg(pending[0]["total_g"])+" kg" if pending[0] else "Smjesa ovog vaganja: —"
@@ -425,7 +467,8 @@ class PiggyApp(App):
             refresh_summary()
             recalc()
             note.text=f'Vaganje {len(es["batches"])} spremljeno.'
-            weight.focus=True
+            weight.focus=False
+            Clock.schedule_once(lambda dt:setattr(weight,"focus",True),0.15)
         save=button("Spremi vaganje i dodaj novo",lambda:self.guard(save_batch))
         b.add_widget(save)
         b.add_widget(note)
@@ -530,6 +573,7 @@ class PiggyApp(App):
             c.add_widget(row)
             b.add_widget(c)
         b.add_widget(button("Izvezi sigurnosnu kopiju (JSON)",lambda:self.guard(self.backup),False))
+        b.add_widget(button("Uvezi sigurnosnu kopiju (JSON)",lambda:self.guard(self.import_backup),False))
 
     def delete_event(self,eid):
         self.store.remove_event(eid)
@@ -572,6 +616,95 @@ class PiggyApp(App):
         import json
         self.export("piggy-backup.json","application/json",json.dumps(self.store.data,ensure_ascii=False,indent=2).encode("utf-8"))
 
+    def import_backup(self):
+        if platform != "android":
+            from kivy.uix.filechooser import FileChooserListView
+            chooser = FileChooserListView(path=str(Path.home()), filters=["*.json"])
+            content = BoxLayout(orientation="vertical")
+            content.add_widget(chooser)
+            p = Popup(title="Odaberi JSON kopiju", content=content, size_hint=(.95,.85))
+            def choose():
+                if chooser.selection:
+                    path = Path(chooser.selection[0])
+                    p.dismiss()
+                    self.guard(lambda:self.review_import(path.read_bytes()))
+            content.add_widget(button("Odaberi", choose))
+            content.add_widget(button("Odustani", p.dismiss, False))
+            p.open()
+            return
+        from android import activity
+        from jnius import autoclass
+        if self.pending_import or self.pending_export is not None:
+            raise ValueError("Druga radnja je već u tijeku.")
+        Intent = autoclass("android.content.Intent")
+        intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.setType("*/*")
+        self.pending_import = True
+        activity.bind(on_activity_result=self.import_result)
+        try:
+            autoclass("org.kivy.android.PythonActivity").mActivity.startActivityForResult(intent,702)
+        except Exception:
+            activity.unbind(on_activity_result=self.import_result)
+            self.pending_import = False
+            raise ValueError("Nije moguće otvoriti izbornik datoteka.")
+
+    def import_result(self, request, result, intent):
+        if request != 702:
+            return
+        from android import activity
+        from jnius import autoclass
+        activity.unbind(on_activity_result=self.import_result)
+        self.pending_import = False
+        if result != -1 or intent is None:
+            return
+        stream = None
+        try:
+            ctx = autoclass("org.kivy.android.PythonActivity").mActivity
+            stream = ctx.getContentResolver().openInputStream(intent.getData())
+            if stream is None:
+                raise IOError()
+            # Java performs the buffered read; Base64 avoids signed byte conversion.
+            output = autoclass("java.io.ByteArrayOutputStream")()
+            buffer = bytearray(8192)
+            count = stream.read(buffer)
+            size = 0
+            while count != -1:
+                size += count
+                if size > MAX_BACKUP_BYTES:
+                    raise ValueError()
+                output.write(buffer,0,count)
+                count = stream.read(buffer)
+            import base64
+            encoded = autoclass("android.util.Base64").encodeToString(output.toByteArray(),2)
+            raw = base64.b64decode(str(encoded))
+            Clock.schedule_once(lambda dt:self.guard(lambda:self.review_import(raw)),0)
+        except Exception:
+            Clock.schedule_once(lambda dt:self.notify("JSON datoteku nije moguće učitati."),0)
+        finally:
+            if stream is not None:
+                stream.close()
+
+    def review_import(self, raw):
+        data = validate_backup(raw)
+        count = sum(len(e["batches"]) for e in data["events"])
+        body = box(padding=14)
+        body.add_widget(label(f'{len(data["recipes"])} recepata · {len(data["events"])} kolinja · {count} vaganja',14,50,align="center"))
+        body.add_widget(label("Uvoz zamjenjuje postojeću evidenciju.\nPrije uvoza izvezite trenutnu kopiju.",14,78,align="center"))
+        p = Popup(title="Uvoz sigurnosne kopije",content=body,size_hint=(.92,None),height=dp(300))
+        row = box(False,height=48)
+        row.add_widget(button("Odustani",p.dismiss,False))
+        def restore():
+            p.dismiss()
+            def apply():
+                self.store.restore(raw)
+                self.show("events")
+                self.notify("Sigurnosna kopija je uvezena.")
+            self.guard(apply)
+        row.add_widget(button("Uvezi",restore))
+        body.add_widget(row)
+        p.open()
+
     def export(self, filename, mime, data):
         if platform != "android":
             path=Path(self.user_data_dir)/filename
@@ -581,8 +714,8 @@ class PiggyApp(App):
             return
         from android import activity
         from jnius import autoclass
-        if self.pending_export is not None:
-            raise ValueError("Izvoz je već u tijeku.")
+        if self.pending_export is not None or self.pending_import:
+            raise ValueError("Druga radnja je već u tijeku.")
         Intent=autoclass("android.content.Intent")
         PythonActivity=autoclass("org.kivy.android.PythonActivity")
         intent=Intent(Intent.ACTION_CREATE_DOCUMENT)
