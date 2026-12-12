@@ -133,6 +133,54 @@ class SpiceIcon(Widget):
                 path(12,17,9,12,9,8,12,5,15,8,15,12,12,17)
 
 
+class NavButton(Button):
+    """Icon-only navigation, drawn at a constant density-independent size."""
+    def __init__(self, kind, active, action, **kwargs):
+        super().__init__(text="", size_hint_y=None, height=dp(52),
+                         background_normal="", background_down="",
+                         background_color=(0,0,0,0), **kwargs)
+        self.kind=kind
+        self.active=active
+        self.bind(pos=self.draw, size=self.draw, state=self.draw)
+        self.bind(on_release=lambda *_:action())
+        self.draw()
+
+    def draw(self,*_):
+        self.canvas.after.clear()
+        s=dp(28)/24
+        x=self.center_x-12*s
+        y=self.center_y-12*s+dp(2)
+        def path(*coords,close=False):
+            pts=[(x if i%2==0 else y)+s*v for i,v in enumerate(coords)]
+            Line(points=pts,width=dp(1.55),close=close)
+        with self.canvas.after:
+            if self.active or self.state=="down":
+                Color(*PALE)
+                RoundedRectangle(pos=(self.center_x-dp(33),self.y+dp(3)),size=(dp(66),dp(46)),radius=[dp(14)])
+            Color(*(GREEN if self.active else MUTED))
+            if self.kind=="calc":
+                # Kitchen scale: weighing platform, housing and dial.
+                path(3,19,21,19,21,16,3,16,close=True)
+                path(6,16,4,4,20,4,18,16)
+                Line(circle=(x+12*s,y+10*s,4*s),width=dp(1.5))
+                path(12,10,14,12)
+            elif self.kind=="recipes":
+                path(12,4,9,6,3,6,3,20,9,20,12,18,15,20,21,20,21,6,15,6,12,4,12,18)
+                path(6,16,9,16)
+                path(15,16,18,16)
+                path(6,12,9,12)
+                path(15,12,18,12)
+            else:
+                path(8,19,5,19,5,3,19,3,19,19,16,19)
+                path(8,17,8,21,16,21,16,17,close=True)
+                path(8,12,10,10,13,14)
+                path(14,11,16,11)
+                path(8,7,16,7)
+            if self.active:
+                Color(*GREEN)
+                RoundedRectangle(pos=(self.center_x-dp(9),self.y+dp(2)),size=(dp(18),dp(2)),radius=[dp(1)])
+
+
 def spice_row(index, value, height=39):
     row=box(False,height=height,spacing=8)
     row.add_widget(SpiceIcon(index))
@@ -207,8 +255,8 @@ class PiggyApp(App):
         scroll.add_widget(self.body)
         self.root_box.add_widget(scroll)
         nav = paint(box(False, height=64, padding=7, spacing=6), WHITE, 0)
-        for key, title in [("calc","Vaganje"),("recipes","Recepti"),("events","Kolinje")]:
-            nav.add_widget(button(title, lambda k=key: self.show(k), self.tab==key))
+        for key in ("calc","recipes","events"):
+            nav.add_widget(NavButton(key,self.tab==key,lambda k=key:self.show(k)))
         self.root_box.add_widget(nav)
         return self.body
 
@@ -233,7 +281,7 @@ class PiggyApp(App):
         return s, mapping
 
     def calculator(self, preselected=None, event_id=None):
-        b=self.shell("Novo vaganje","Svaka šarža ima vlastiti izračun začina.")
+        b=self.shell("Novo vaganje","Za svako vaganje izračunavaju se zasebne količine začina.")
         recipes=self.store.data["recipes"]
         events=self.store.data["events"]
         if not recipes:
@@ -253,19 +301,19 @@ class PiggyApp(App):
         c.add_widget(rspinner)
         b.add_widget(c)
         c=card()
-        batch_title=label("ŠARŽA 1 · TEŽINA MESA (kg)",13,28,MUTED,True)
+        batch_title=label("VAGANJE 1 · TEŽINA MESA (kg)",13,28,MUTED,True)
         c.add_widget(batch_title)
         weight=field("0,00 kg",numeric=True)
         c.add_widget(weight)
         b.add_widget(c)
         result=card()
-        result.add_widget(label("ZAČINI ZA OVU ŠARŽU",13,25,MUTED,True))
+        result.add_widget(label("ZAČINI ZA OVO VAGANJE",13,25,MUTED,True))
         values=[]
         for i in range(len(SPICES)):
             row,value=spice_row(i,"—")
             result.add_widget(row)
             values.append(value)
-        mix=label("Smjesa ove šarže: —",16,38,GREEN,True)
+        mix=label("Smjesa ovog vaganja: —",16,38,GREEN,True)
         result.add_widget(mix)
         b.add_widget(result)
         note=label("",13,30,MUTED)
@@ -283,7 +331,7 @@ class PiggyApp(App):
                 pass
             for i,v in enumerate(values):
                 v.text=fmt(pending[0]["spices_g"][i])+" g" if pending[0] else "—"
-            mix.text="Smjesa ove šarže: "+kg(pending[0]["total_g"])+" kg" if pending[0] else "Smjesa ove šarže: —"
+            mix.text="Smjesa ovog vaganja: "+kg(pending[0]["total_g"])+" kg" if pending[0] else "Smjesa ovog vaganja: —"
             save.disabled=not bool(pending[0] and (current_event() or event_name.text.strip()))
         def save_batch():
             recalc()
@@ -308,9 +356,9 @@ class PiggyApp(App):
             weight.text=""
             refresh_summary()
             recalc()
-            note.text=f'Šarža {len(es["batches"])} spremljena.'
+            note.text=f'Vaganje {len(es["batches"])} spremljeno.'
             weight.focus=True
-        save=button("Spremi šaržu i dodaj novu +",lambda:self.guard(save_batch))
+        save=button("Spremi vaganje i dodaj novo",lambda:self.guard(save_batch))
         b.add_widget(save)
         b.add_widget(note)
         summary=card()
@@ -323,19 +371,19 @@ class PiggyApp(App):
             eid=current_event()
             batches=self.store.event(eid)["batches"] if eid else []
             t=totals(batches)
-            batch_title.text=f"ŠARŽA {len(batches)+1} · TEŽINA MESA (kg)"
-            summary_meat.text=f'{kg(t["meat_g"])} kg mesa · {len(batches)} šarži'
+            batch_title.text=f"VAGANJE {len(batches)+1} · TEŽINA MESA (kg)"
+            summary_meat.text=f'{kg(t["meat_g"])} kg mesa · {len(batches)} vaganja'
             summary_details.clear_widgets()
             if summary_open[0]:
                 for i,value in enumerate(t["spices_g"]):
                     summary_details.add_widget(spice_row(i,fmt(value)+" g")[0])
                 summary_details.add_widget(label(f'Ukupna smjesa: {kg(t["total_g"])} kg',15,36,GREEN,True))
                 for i,batch in enumerate(batches,1):
-                    summary_details.add_widget(label(f'Šarža {i} · {kg(batch["meat_g"])} kg',14,30,MUTED))
+                    summary_details.add_widget(label(f'Vaganje {i} · {kg(batch["meat_g"])} kg',14,30,MUTED))
         def toggle():
             summary_open[0]=not summary_open[0]
             refresh_summary()
-        summary.add_widget(button("Ukupni začini i spremljene šarže",toggle,False))
+        summary.add_widget(button("Ukupni začini i spremljena vaganja",toggle,False))
         summary.add_widget(summary_details)
         b.add_widget(summary)
         weight.bind(text=recalc)
@@ -424,7 +472,7 @@ class PiggyApp(App):
         b.add_widget(button("+ Novo vaganje",lambda:self.open_calc(event_id=eid)))
         for i,batch in enumerate(e["batches"],1):
             c=card()
-            c.add_widget(label(f'Šarža {i} · {batch["recipe"]["name"]}',17,38,bold=True))
+            c.add_widget(label(f'Vaganje {i} · {batch["recipe"]["name"]}',17,38,bold=True))
             c.add_widget(label(f'{kg(batch["meat_g"])} kg mesa',15,28,GREEN,True))
             for i,amount in enumerate(batch["spices_g"]):
                 c.add_widget(spice_row(i,fmt(amount)+" g")[0])
@@ -493,7 +541,7 @@ class PiggyApp(App):
                 stream.flush()
             finally:
                 stream.close()
-            Clock.schedule_once(lambda dt:self.notify("Datoteka je spremljena."),0)
+            Clock.schedule_once(lambda dt:self.notify("Datoteka je spremljeno."),0)
         except Exception:
             Clock.schedule_once(lambda dt:self.notify("Izvoz nije uspio."),0)
 

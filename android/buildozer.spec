@@ -5,7 +5,7 @@ package.domain = hr.gsostarko
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json
 source.exclude_dirs = tests,.buildozer,bin
-version = 1.1.0
+version = 1.1.1
 icon.filename = %(source.dir)s/assets/logo.png
 requirements = python3,kivy==2.3.1,pyjnius
 orientation = portrait
