@@ -25,9 +25,15 @@ For testing without Kivy: python -m unittest discover -s tests -v (from android/
 Install Buildozer and its Linux dependencies using https://buildozer.readthedocs.io/en/latest/installation.html .
 ```sh
 cd android
+python -m pip install 'pip==25.3'
+export PIP_CONSTRAINT="$PWD/build-constraints.txt"
+python -m pip install -r build-requirements.txt
 buildozer android debug
 ```
-The APK is written to bin/. Install with adb install -r path-to.apk or transfer it to your device and allow installation from the chosen source. The debug build is for testing, not Play Store distribution. The project targets API 35, min API 24 (Android 7), ARM64 and ARMv7. Samsung S23/S24/A54 are ARM64 devices. Actual installation and layout on these devices must be verified; x86 Android devices are not included.
+The APK is written to bin/. Install with adb install -r path-to.apk or transfer it to your device and allow installation from the chosen source. The debug build is for testing, not Play Store distribution. The project targets API 36, min API 24 (Android 7), ARM64 and ARMv7. Samsung S23/S24/A54 are ARM64 devices. Actual installation and layout on these devices must be verified; x86 Android devices are not included.
+
+## Build reproducibility
+The build pins Buildozer 1.6.0, Python 3.14.2 (target and host recipe), NDK 29 and python-for-android commit 9205f9f4ba8596f55dd2842750b42f3b5729ca2f on develop. This upstream revision includes the fixes for the Android wheel installation and stale pip virtualenv failures (python-for-android issues #3339, #3364, #3366 and #3411). CI uses a clean runner, validates both ABIs and checks APK signatures before upload. The diagnostic artifact includes the build log and configuration. This reduces dependency drift but does not guarantee every external dependency will remain available.
 
 ## Notes
 The source is a first Kivy port, not a certified Android build. Android system export, keyboard, layout and lifecycle need physical-device testing. Formula matches the old app (meat grams × recipe percentage / 100), with explicit half-up rounding to 0.1 g. Users supply their own appropriate recipes. No food-safety claims.

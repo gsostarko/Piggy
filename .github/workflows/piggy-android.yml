@@ -2,18 +2,29 @@ name: Piggy Android APK
 on:
   push:
     branches: [kivy-android]
+    paths:
+      - 'android/**'
+      - '.github/workflows/piggy-android.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: piggy-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
+        shell: bash
         working-directory: android
+    env:
+      PIP_CONSTRAINT: ${{ github.workspace }}/android/build-constraints.txt
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -27,14 +38,54 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git zip unzip autoconf automake libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev libssl-dev gettext patch ccache
-      - name: Install Buildozer
-        run: python -m pip install 'buildozer==1.5.0' 'Cython==0.29.37' setuptools wheel virtualenv
-      - name: Run unit tests
+      - name: Install pinned Buildozer
+        run: |
+          python -m pip install 'pip==25.3'
+          python -m pip install -r build-requirements.txt
+          python -m pip check
+          python -m pip freeze
+          java -version
+          df -h /
+      - name: Run unit tests and validate build configuration
         run: |
           python -m compileall -q main.py core.py reports.py
           python -m unittest discover -s tests -v
+          python - <<'PY'
+          import configparser
+          from pathlib import Path
+          c = configparser.ConfigParser()
+          c.read("buildozer.spec")
+          a = c["app"]
+          assert a["p4a.commit"] == "9205f9f4ba8596f55dd2842750b42f3b5729ca2f"
+          assert a["android.ndk_api"] == a["android.minapi"] == "24"
+          assert a["android.api"] == "36" and a["android.ndk"] == "29"
+          assert set(x.strip() for x in a["android.archs"].split(",")) == {"arm64-v8a", "armeabi-v7a"}
+          assert Path(a["icon.filename"]).is_file(), "Missing application logo"
+          PY
       - name: Build debug APK
-        run: buildozer -v android debug
+        run: |
+          set -o pipefail
+          buildozer -v android debug 2>&1 | tee build.log
+      - name: Verify APK architecture and contents
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          apks = list(Path("bin").glob("*.apk"))
+          assert apks, "No APK generated"
+          for apk in apks:
+              with ZipFile(apk) as z:
+                  assert z.testzip() is None, "Corrupt APK"
+                  names = z.namelist()
+                  assert "AndroidManifest.xml" in names
+                  for abi in ("arm64-v8a", "armeabi-v7a"):
+                      assert any(n.startswith(f"lib/{abi}/") and n.endswith(".so") for n in names), f"Missing ABI {abi}"
+              print(apk.name, apk.stat().st_size, "bytes")
+          PY
+          sdk="$HOME/.buildozer/android/platform/android-sdk"
+          apksigner=$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)
+          test -n "$apksigner"
+          for apk in bin/*.apk; do "$apksigner" verify --verbose "$apk"; done
       - name: Upload APK
         uses: actions/upload-artifact@v5
         with:
@@ -42,3 +93,15 @@ jobs:
           path: android/bin/*.apk
           if-no-files-found: error
           retention-days: 30
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: Piggy-build-diagnostics
+          path: |
+            android/build.log
+            android/buildozer.spec
+            android/build-requirements.txt
+            android/build-constraints.txt
+          if-no-files-found: warn
+          retention-days: 14

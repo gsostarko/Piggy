@@ -1,0 +1,5 @@
+buildozer==1.6.0
+Cython==0.29.37
+setuptools==80.9.0
+wheel==0.45.1
+virtualenv==20.35.4
