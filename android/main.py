@@ -10,16 +10,18 @@ from kivy.metrics import dp, sp
 from kivy.utils import platform
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
+from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.label import Label
 from kivy.uix.image import Image
 from kivy.uix.widget import Widget
 from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
-from kivy.uix.spinner import Spinner
+from kivy.uix.spinner import Spinner, SpinnerOption
+from kivy.uix.dropdown import DropDown
 from kivy.uix.textinput import TextInput
 
 from core import SPICES, Store, recipe, weighing, totals
-from reports import pdf_report, csv_report
+from reports import pdf_report, csv_report, history_pdf
 
 BG = (0.988, 0.980, 0.969, 1)
 INK = (0.14, 0.12, 0.13, 1)
@@ -102,8 +104,8 @@ class SpiceIcon(Widget):
 
     def draw(self,*_):
         self.canvas.clear()
-        x,y=self.pos
-        s=min(self.width,self.height)/24
+        s=min(self.width,self.height)*0.74/24
+        x,y=self.center_x-12*s,self.center_y-12*s
         c=SPICE_COLORS[self.index]
         def p(*coords):
             return [((x if i%2==0 else y)+s*v) for i,v in enumerate(coords)]
@@ -133,52 +135,91 @@ class SpiceIcon(Widget):
                 path(12,17,9,12,9,8,12,5,15,8,15,12,12,17)
 
 
-class NavButton(Button):
-    """Icon-only navigation, drawn at a constant density-independent size."""
+class NavButton(ButtonBehavior, Widget):
+    """Equal-width hit targets; icons use a square, centered coordinate system."""
     def __init__(self, kind, active, action, **kwargs):
-        super().__init__(text="", size_hint_y=None, height=dp(52),
-                         background_normal="", background_down="",
-                         background_color=(0,0,0,0), **kwargs)
-        self.kind=kind
-        self.active=active
+        super().__init__(**kwargs)
+        self.kind = kind
+        self.active = active
         self.bind(pos=self.draw, size=self.draw, state=self.draw)
-        self.bind(on_release=lambda *_:action())
+        self.bind(on_release=lambda *_: action())
         self.draw()
 
-    def draw(self,*_):
-        self.canvas.after.clear()
-        s=dp(28)/24
-        x=self.center_x-12*s
-        y=self.center_y-12*s+dp(2)
-        def path(*coords,close=False):
-            pts=[(x if i%2==0 else y)+s*v for i,v in enumerate(coords)]
-            Line(points=pts,width=dp(1.55),close=close)
-        with self.canvas.after:
-            if self.active or self.state=="down":
+    def draw(self, *_):
+        self.canvas.clear()
+        s = min(dp(26), self.width * .42, self.height * .58) / 24
+        x, y = self.center_x - 12*s, self.center_y - 12*s
+        def path(*coords, close=False):
+            Line(points=[(x if i%2==0 else y)+s*v for i,v in enumerate(coords)],
+                 width=dp(1.45), close=close, cap="round", joint="round")
+        def circle(a,b,r):
+            Line(circle=(x+a*s,y+b*s,r*s),width=dp(1.45))
+        with self.canvas:
+            if self.active or self.state == "down":
                 Color(*PALE)
-                RoundedRectangle(pos=(self.center_x-dp(33),self.y+dp(3)),size=(dp(66),dp(46)),radius=[dp(14)])
+                w, h = min(self.width-dp(8),dp(76)), min(self.height-dp(6),dp(48))
+                RoundedRectangle(pos=(self.center_x-w/2,self.center_y-h/2),
+                                 size=(max(0,w),max(0,h)),radius=[dp(14)])
             Color(*(GREEN if self.active else MUTED))
-            if self.kind=="calc":
-                # Kitchen scale: weighing platform, housing and dial.
+            if self.kind == "calc":
                 path(3,19,21,19,21,16,3,16,close=True)
-                path(6,16,4,4,20,4,18,16)
-                Line(circle=(x+12*s,y+10*s,4*s),width=dp(1.5))
+                path(6,16,4,4,20,4,18,16,close=True)
+                circle(12,10,3.8)
                 path(12,10,14,12)
-            elif self.kind=="recipes":
+            elif self.kind == "recipes":
                 path(12,4,9,6,3,6,3,20,9,20,12,18,15,20,21,20,21,6,15,6,12,4,12,18)
-                path(6,16,9,16)
-                path(15,16,18,16)
-                path(6,12,9,12)
-                path(15,12,18,12)
+                path(6,15,9,15)
+                path(15,15,18,15)
+                path(6,11,9,11)
+                path(15,11,18,11)
             else:
-                path(8,19,5,19,5,3,19,3,19,19,16,19)
-                path(8,17,8,21,16,21,16,17,close=True)
-                path(8,12,10,10,13,14)
-                path(14,11,16,11)
-                path(8,7,16,7)
-            if self.active:
-                Color(*GREEN)
-                RoundedRectangle(pos=(self.center_x-dp(9),self.y+dp(2)),size=(dp(18),dp(2)),radius=[dp(1)])
+                circle(12,12,8.5)
+                path(12,17,12,12,16,10)
+                path(4,21,4,16,9,16)
+
+
+class MenuOption(SpinnerOption):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.height = dp(50)
+        self.background_normal = self.background_down = ""
+        self.background_color = WHITE
+        self.color = INK
+        self.font_size = sp(15)
+        self.halign = "left"
+        self.valign = "middle"
+        self.padding = (dp(14),0)
+        self.bind(size=lambda w,v: setattr(w,"text_size",v))
+        self.bind(state=lambda w,v: setattr(w,"background_color",PALE if v=="down" else WHITE))
+
+
+class StyledMenu(DropDown):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.max_height = dp(300)
+        self.bar_width = dp(3)
+
+
+class StyledSpinner(Spinner):
+    def __init__(self, **kwargs):
+        super().__init__(option_cls=MenuOption,dropdown_cls=StyledMenu,**kwargs)
+        self.background_normal = self.background_down = ""
+        self.background_color = (0,0,0,0)
+        self.color = INK
+        self.halign = "left"
+        self.valign = "middle"
+        self.padding = (dp(14),0)
+        self.bind(size=lambda w,v: setattr(w,"text_size",(max(0,v[0]-dp(30)),v[1])))
+        paint(self, PALE, 12)
+        with self.canvas.after:
+            Color(*GREEN)
+            self.chevron = Line(points=[],width=dp(1.4))
+        self.bind(pos=self.arrow,size=self.arrow)
+        self.arrow()
+
+    def arrow(self,*_):
+        x,y=self.right-dp(18),self.center_y
+        self.chevron.points=[x-dp(5),y+dp(3),x,y-dp(2),x+dp(5),y+dp(3)]
 
 
 def spice_row(index, value, height=39):
@@ -207,13 +248,41 @@ class PiggyApp(App):
         except ValueError as exc:
             self.root_box.add_widget(label(str(exc), height=140))
             return self.root_box
-        self.root_box.add_widget(Image(source=LOGO,fit_mode="contain",size_hint=(0.68,0.68),pos_hint={"center_x":0.5}))
-        self.root_box.add_widget(label("Učitavanje…",14,44,MUTED,align="center"))
-        Clock.schedule_once(lambda dt:self.show("calc"),2.5)
+        self.show("calc")
+        Clock.schedule_once(lambda dt:self.apply_system_ui(),0)
         return self.root_box
 
     def on_pause(self):
         return True
+
+    def on_resume(self):
+        Clock.schedule_once(lambda dt:self.apply_system_ui(),0)
+
+    def apply_system_ui(self):
+        if platform != "android":
+            return
+        from android.runnable import run_on_ui_thread
+        from jnius import autoclass
+        @run_on_ui_thread
+        def configure():
+            try:
+                activity = autoclass("org.kivy.android.PythonActivity").mActivity
+                window = activity.getWindow()
+                decor = window.getDecorView()
+                decor.setSystemUiVisibility(5894)  # immersive sticky + fullscreen + hide navigation
+                if autoclass("android.os.Build$VERSION").SDK_INT >= 30:
+                    controller = window.getInsetsController()
+                    if controller is not None:
+                        controller.setSystemBarsBehavior(2)
+                        controller.hide(3)  # statusBars | navigationBars
+                insets = decor.getRootWindowInsets()
+                cutout = insets.getDisplayCutout() if insets is not None and autoclass("android.os.Build$VERSION").SDK_INT >= 28 else None
+                safe = [cutout.getSafeInsetLeft(),cutout.getSafeInsetTop(),cutout.getSafeInsetRight(),cutout.getSafeInsetBottom()] if cutout else [0,0,0,0]
+                Clock.schedule_once(lambda dt: setattr(self.root_box,"padding",safe),0)
+            except Exception:
+                # Conservative spacing if the device does not allow immersive mode.
+                Clock.schedule_once(lambda dt: setattr(self.root_box,"padding",[0,dp(28),0,dp(48)]),0)
+        configure()
 
     def notify(self, message):
         content = box(padding=14)
@@ -275,9 +344,8 @@ class PiggyApp(App):
         names = [f'{r["name"]} · {r["id"][:6]}' for r in records]
         mapping = dict(zip(names, keys))
         text = names[keys.index(selected)] if selected in keys else hint
-        s = Spinner(text=text, values=names, size_hint_y=None, height=dp(50),
-                    font_size=sp(15), background_normal="", background_color=GREEN,
-                    color=WHITE)
+        s = StyledSpinner(text=text, values=names, size_hint_y=None, height=dp(50),
+                    font_size=sp(15))
         return s, mapping
 
     def calculator(self, preselected=None, event_id=None):
@@ -440,7 +508,9 @@ class PiggyApp(App):
         b.add_widget(c)
 
     def events(self):
-        b=self.shell("Kolinje","Povijest vaganja, zbrojevi i izvještaji.")
+        b=self.shell("Povijest","Povijest kolinja, vaganja i ukupni izvještaji.")
+        if self.store.data["events"]:
+            b.add_widget(button("Izvezi ukupnu evidenciju (PDF)",lambda:self.guard(lambda:self.export("kolinje-ukupna-evidencija.pdf","application/pdf",history_pdf(self.store.data["events"])))))
         c=card()
         title=field("Naziv novog kolinja")
         c.add_widget(title)
@@ -454,9 +524,16 @@ class PiggyApp(App):
             t=totals(e["batches"])
             c.add_widget(label(e["name"],20,38,bold=True))
             c.add_widget(label(f'{len(e["batches"])} vaganja  ·  {kg(t["meat_g"])} kg mesa',14,36,MUTED))
-            c.add_widget(button("Otvori",lambda eid=e["id"]:self.event_detail(eid)))
+            row=box(False,height=48)
+            row.add_widget(button("Otvori",lambda eid=e["id"]:self.event_detail(eid)))
+            row.add_widget(button("Obriši",lambda eid=e["id"]:self.confirm("Obrisati kolinje i sva vaganja?",lambda:self.delete_event(eid)),False))
+            c.add_widget(row)
             b.add_widget(c)
         b.add_widget(button("Izvezi sigurnosnu kopiju (JSON)",lambda:self.guard(self.backup),False))
+
+    def delete_event(self,eid):
+        self.store.remove_event(eid)
+        self.show("events")
 
     def event_detail(self,eid):
         e=self.store.event(eid)
@@ -469,6 +546,7 @@ class PiggyApp(App):
         for i,amount in enumerate(t["spices_g"]):
             c.add_widget(spice_row(i,fmt(amount)+" g")[0])
         b.add_widget(c)
+        b.add_widget(button("Izvezi vagarski list (PDF)",lambda:self.guard(lambda:self.export("kolinje-vagarski-list.pdf","application/pdf",pdf_report(self.store.event(eid))))))
         b.add_widget(button("+ Novo vaganje",lambda:self.open_calc(event_id=eid)))
         for i,batch in enumerate(e["batches"],1):
             c=card()
@@ -482,10 +560,9 @@ class PiggyApp(App):
             c.add_widget(button("Obriši vaganje",lambda fn=remove:self.confirm("Obrisati ovo vaganje?",fn),False))
             b.add_widget(c)
         row=box(False,height=48)
-        row.add_widget(button("Izvezi PDF",lambda:self.guard(lambda:self.export("piggy-vagarski-list.pdf","application/pdf",pdf_report(e))),False))
         row.add_widget(button("Izvezi CSV",lambda:self.guard(lambda:self.export("piggy-vagarski-list.csv","text/csv",csv_report(e))),False))
         b.add_widget(row)
-        b.add_widget(button("Sva kolinja",lambda:self.show("events"),False))
+        b.add_widget(button("Natrag na povijest",lambda:self.show("events"),False))
         def delete():
             self.store.remove_event(eid)
             self.show("events")
@@ -541,7 +618,7 @@ class PiggyApp(App):
                 stream.flush()
             finally:
                 stream.close()
-            Clock.schedule_once(lambda dt:self.notify("Datoteka je spremljeno."),0)
+            Clock.schedule_once(lambda dt:self.notify("Datoteka je spremljena."),0)
         except Exception:
             Clock.schedule_once(lambda dt:self.notify("Izvoz nije uspio."),0)
 

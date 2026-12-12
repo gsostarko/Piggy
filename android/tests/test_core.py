@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from core import calculate, recipe, weighing, totals, Store
-from reports import pdf_report, csv_report
+from reports import pdf_report, csv_report, history_pdf
 
 
 class PiggyTests(unittest.TestCase):
@@ -45,6 +45,30 @@ class PiggyTests(unittest.TestCase):
             self.assertIn(b"UKUPNO",csv_report(e))
             s.remove_batch(eid,b["id"])
             self.assertEqual(Store(p).event(eid)["batches"],[])
+
+    def test_history_and_deletion(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"piggy.json"
+            s=Store(p)
+            r=recipe("Čili",[2,0,0,0,0])
+            s.put_recipe(r)
+            first=s.add_event("Prvo")
+            second=s.add_event("Drugo")
+            batch=weighing(r,["2"])
+            s.add_batch(first,batch)
+            s.add_batch(second,weighing(r,["3"]))
+            self.assertEqual(totals([b for e in s.data["events"] for b in e["batches"]])["meat_g"],5000)
+            report=history_pdf(s.data["events"])
+            self.assertIn(b"/Count 3",report)
+            self.assertIn(b"<353030302c302067>",report)
+            s.remove_batch(first,batch["id"])
+            self.assertEqual(totals(s.event(first)["batches"])["meat_g"],0)
+            s.remove_event(second)
+            s=Store(p)
+            self.assertEqual(len(s.data["events"]),1)
+            self.assertIn(b"/Count 2",history_pdf(s.data["events"]))
+            s.remove_recipe(r["id"])
+            self.assertEqual(Store(p).data["recipes"],[])
 
     def test_corrupt_storage_is_preserved(self):
         with tempfile.TemporaryDirectory() as d:
