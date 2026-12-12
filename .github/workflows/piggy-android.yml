@@ -68,6 +68,12 @@ jobs:
           mkdir -p "$sdk"
           manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$manager"
+          # Copy complete command-line tools so avdmanager resolves this SDK,
+          # including its own libraries and source.properties.
+          mkdir -p "$sdk/cmdline-tools/latest"
+          cp -a "$ANDROID_HOME/cmdline-tools/latest/." "$sdk/cmdline-tools/latest/"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdk/cmdline-tools/latest/bin/avdmanager"
           # Respect the existing android.accept_sdk_license setting in buildozer.spec.
           # Reuse the runner's accepted SDK licenses in the isolated SDK root.
           if [ -d "$ANDROID_HOME/licenses" ]; then
@@ -86,6 +92,11 @@ jobs:
           "$sdk/build-tools/36.0.0/apksigner" version
           test -f "$sdk/platforms/android-36/android.jar"
           test -x "$sdk/platform-tools/adb"
+          # Match the exact API discovery used by the pinned python-for-android.
+          ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk" "$sdk/cmdline-tools/latest/bin/avdmanager" list target | tee sdk-targets.log
+          grep -Eq 'API level: 36([[:space:]]|$)' sdk-targets.log
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
           # Prevent automatic selection of unavailable preview build tools.
           python - <<'PY'
           from pathlib import Path
@@ -132,6 +143,7 @@ jobs:
           name: Piggy-build-diagnostics
           path: |
             android/build.log
+            android/sdk-targets.log
             android/buildozer.spec
             android/build-requirements.txt
             android/build-constraints.txt
