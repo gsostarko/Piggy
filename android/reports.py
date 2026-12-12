@@ -1,7 +1,24 @@
 """Portable PDF and CSV reports; no native PDF dependencies."""
 import csv
 import io
+import re
+import unicodedata
+from datetime import datetime
 from core import SPICES, totals
+
+
+def report_filename(name, timestamp=None, extension="pdf"):
+    """Preserve the event name, excluding characters invalid in document names."""
+    if extension not in ("pdf", "csv"):
+        raise ValueError("Nepodržan format izvještaja.")
+    name = unicodedata.normalize("NFC", str(name))
+    name = "".join(c if not unicodedata.category(c).startswith("C") else " " for c in name)
+    name = re.sub(r'[<>:"/\\|?*]+', "-", name)
+    name = " ".join(name.split()).strip(" .-") or "Kolinje"
+    # Bound UTF-8 bytes for Android document providers, leaving room for suffix.
+    name = name.encode("utf-8")[:180].decode("utf-8", "ignore").rstrip(" .-") or "Kolinje"
+    stamp = (timestamp if timestamp is not None else datetime.now()).strftime("%Y%m%d-%H%M")
+    return f"{name}-{stamp}.{extension}"
 
 
 def csv_report(event):

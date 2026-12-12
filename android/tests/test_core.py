@@ -3,10 +3,19 @@ import unittest
 from pathlib import Path
 from core import calculate, recipe, weighing, totals, Store, validate_backup
 import json
-from reports import pdf_report, csv_report, history_pdf
+from reports import pdf_report, csv_report, history_pdf, report_filename
+from datetime import datetime
 
 
 class PiggyTests(unittest.TestCase):
+    def test_report_filename(self):
+        stamp=datetime(2026,12,12,12,34)
+        self.assertEqual(report_filename("Kolinje 2026",stamp),"Kolinje 2026-20261212-1234.pdf")
+        self.assertEqual(report_filename("Čepin / Đakovo",stamp),"Čepin - Đakovo-20261212-1234.pdf")
+        self.assertEqual(report_filename("...",stamp),"Kolinje-20261212-1234.pdf")
+        self.assertEqual(report_filename("Ukupna evidencija",stamp),"Ukupna evidencija-20261212-1234.pdf")
+        self.assertLess(len(report_filename("Ž"*200,stamp).encode()),255)
+
     def test_formula(self):
         r=calculate(["7,5","5"],[2,0.3,0.2,0.5,0.4])
         self.assertEqual(r["meat_g"],12500)

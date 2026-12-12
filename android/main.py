@@ -15,13 +15,14 @@ from kivy.uix.label import Label
 from kivy.uix.image import Image
 from kivy.uix.widget import Widget
 from kivy.uix.popup import Popup
+from kivy.uix.modalview import ModalView
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.spinner import Spinner, SpinnerOption
 from kivy.uix.dropdown import DropDown
 from kivy.uix.textinput import TextInput
 
 from core import SPICES, Store, recipe, weighing, totals, validate_backup, MAX_BACKUP_BYTES
-from reports import pdf_report, csv_report, history_pdf
+from reports import pdf_report, csv_report, history_pdf, report_filename
 
 BG = (0.988, 0.980, 0.969, 1)
 INK = (0.14, 0.12, 0.13, 1)
@@ -30,6 +31,7 @@ GREEN = (0.46, 0.14, 0.23, 1)
 WHITE = (1, 1, 1, 1)
 PALE = (0.96, 0.91, 0.91, 1)
 RED = (0.58, 0.20, 0.16, 1)
+SUCCESS = (0.16, 0.45, 0.31, 1)
 
 
 def box(vertical=True, height=None, spacing=10, padding=0, **kwargs):
@@ -256,6 +258,42 @@ def spice_row(index, value, height=39):
     return row,amount
 
 
+def dialog_text(text, size=15, color=INK, bold=False):
+    """Wrap to actual available width and measure full text height."""
+    w = Label(text=str(text), font_size=sp(size), color=color, bold=bold,
+              halign="center", valign="middle", size_hint_y=None)
+    def wrap(*_):
+        w.text_size = (max(dp(1), w.width), None)
+    def measure(*_):
+        w.height = max(dp(28), w.texture_size[1] + dp(8))
+    w.bind(width=wrap, texture_size=measure)
+    wrap()
+    return w
+
+
+class StatusIcon(Widget):
+    def __init__(self, kind, **kwargs):
+        super().__init__(size_hint=(None,None), size=(dp(48),dp(48)), **kwargs)
+        self.kind = kind
+        self.bind(pos=self.draw, size=self.draw)
+        self.draw()
+
+    def draw(self,*_):
+        self.canvas.clear()
+        c = SUCCESS if self.kind == "success" else RED if self.kind == "error" else GREEN
+        x,y = self.center_x,self.center_y
+        with self.canvas:
+            Color(*(tuple(.90+.10*v for v in c[:3])+(1,)))
+            Ellipse(pos=self.pos,size=self.size)
+            Color(*c)
+            if self.kind == "success":
+                Line(points=[x-dp(10),y,x-dp(3),y-dp(7),x+dp(11),y+dp(8)],width=dp(1.7),cap="round",joint="round")
+            else:
+                Line(circle=(x,y,dp(11)),width=dp(1.5))
+                Line(points=[x,y+dp(5),x,y-dp(1)],width=dp(1.7),cap="round")
+                Ellipse(pos=(x-dp(1.4),y-dp(6)),size=(dp(2.8),dp(2.8)))
+
+
 class PiggyApp(App):
     title = "Kolinje"
 
@@ -269,10 +307,14 @@ class PiggyApp(App):
         self.tab = "calc"
         self.pending_export = None
         self.pending_import = False
+        self._paused = False
+        self._dialogs = []
+        self._dialog = None
         try:
             self.store = Store(Path(self.user_data_dir) / "piggy.json")
         except ValueError as exc:
-            self.root_box.add_widget(label(str(exc), height=140))
+            self.root_box.add_widget(dialog_text(str(exc)))
+            Clock.schedule_once(lambda dt,message=str(exc):self.notify(message, "error"),0)
             return self.root_box
         self.show("calc")
         Clock.schedule_once(lambda dt:self.apply_system_ui(),0)
@@ -288,10 +330,13 @@ class PiggyApp(App):
         return False
 
     def on_pause(self):
+        self._paused = True
         return True
 
     def on_resume(self):
+        self._paused = False
         Clock.schedule_once(lambda dt:self.apply_system_ui(),0)
+        Clock.schedule_once(self._show_next_dialog,.35)
 
     def apply_system_ui(self):
         if platform != "android":
@@ -319,32 +364,75 @@ class PiggyApp(App):
                 Clock.schedule_once(lambda dt: setattr(self.root_box,"padding",[0,dp(28),0,dp(48)]),0)
         configure()
 
-    def notify(self, message):
-        content = box(padding=14)
-        content.add_widget(label(message, height=100, align="center"))
-        p = Popup(title="Kolinje", content=content, size_hint=(0.9,None), height=dp(220), auto_dismiss=True)
-        content.add_widget(button("U redu", p.dismiss))
+    def notify(self, message, kind="info", title=None, on_close=None):
+        titles = {"success":"Uspješno", "error":"Greška", "info":"Obavijest"}
+        self.queue_dialog(title or titles.get(kind,"Obavijest"), message, kind,
+                          on_close=on_close)
+
+    def queue_dialog(self, title, message, kind="info", action=None, action_text="U redu", on_close=None):
+        self._dialogs.append((title, str(message), kind, action, action_text, on_close))
+        Clock.schedule_once(self._show_next_dialog,.15)
+
+    def _show_next_dialog(self, *_):
+        if self._paused or self._dialog is not None or not self._dialogs:
+            return
+        title,message,kind,action,action_text,on_close = self._dialogs.pop(0)
+        for w in self.root_box.walk():
+            if isinstance(w, TextInput):
+                w.focus = False
+        p = ModalView(size_hint=(None,None), size=(min(Window.width-dp(32),dp(380)),dp(250)),
+                      background="", background_color=(0,0,0,0),
+                      overlay_color=(0.12,0.08,0.09,.45), auto_dismiss=False)
+        panel = paint(BoxLayout(orientation="vertical",padding=dp(20),spacing=dp(10)),WHITE,20)
+        iconrow = BoxLayout(size_hint_y=None,height=dp(48))
+        iconrow.add_widget(Widget())
+        iconrow.add_widget(StatusIcon(kind))
+        iconrow.add_widget(Widget())
+        panel.add_widget(iconrow)
+        heading=dialog_text(title,21,INK,True)
+        panel.add_widget(heading)
+        body=dialog_text(message,15,MUTED)
+        scroll=ScrollView(do_scroll_x=False,bar_width=dp(3))
+        scroll.add_widget(body)
+        panel.add_widget(scroll)
+        row=box(False,height=48,spacing=8)
+        choice=[False]
+        if action is not None:
+            row.add_widget(button("Odustani",p.dismiss,False))
+        def accept():
+            choice[0]=True
+            p.dismiss()
+        row.add_widget(button(action_text,accept,color=RED if kind=="error" and action is not None else None))
+        panel.add_widget(row)
+        p.add_widget(panel)
+        def resize(*_):
+            p.width=max(dp(120),min(Window.width-dp(32),dp(380)))
+            p.height=min(max(dp(170),Window.height-dp(32)),dp(156)+heading.height+body.height)
+        body.bind(height=resize)
+        heading.bind(height=resize)
+        Window.bind(size=resize)
+        def dismissed(*_):
+            Window.unbind(size=resize)
+            self._dialog=None
+            if choice[0] and action is not None:
+                Clock.schedule_once(lambda dt:self.guard(action),0)
+            elif on_close is not None:
+                Clock.schedule_once(lambda dt:self.guard(on_close),0)
+            Clock.schedule_once(self._show_next_dialog,.2)
+        p.bind(on_dismiss=dismissed)
+        self._dialog=p
+        resize()
         p.open()
 
     def guard(self, action):
         try:
             return action()
         except (ValueError, OSError, StopIteration) as exc:
-            self.notify(str(exc) or "Radnja nije uspjela.")
+            self.notify(str(exc) or "Radnja nije uspjela.", "error")
             return None
 
     def confirm(self, message, action):
-        body = box(padding=12)
-        body.add_widget(label(message, height=82, align="center"))
-        p = Popup(title="Potvrda", content=body, size_hint=(0.9,None), height=dp(235))
-        row = box(False, height=48)
-        row.add_widget(button("Odustani", p.dismiss, False))
-        def yes():
-            p.dismiss()
-            self.guard(action)
-        row.add_widget(button("Obriši", yes, color=RED))
-        body.add_widget(row)
-        p.open()
+        self.queue_dialog("Potvrda brisanja",message,"error",action,"Obriši")
 
     def shell(self, title, subtitle):
         for w in self.root_box.walk():
@@ -468,7 +556,7 @@ class PiggyApp(App):
             recalc()
             note.text=f'Vaganje {len(es["batches"])} spremljeno.'
             weight.focus=False
-            Clock.schedule_once(lambda dt:setattr(weight,"focus",True),0.15)
+            self.notify(note.text,"success")
         save=button("Spremi vaganje i dodaj novo",lambda:self.guard(save_batch))
         b.add_widget(save)
         b.add_widget(note)
@@ -528,6 +616,7 @@ class PiggyApp(App):
     def delete_recipe(self,rid):
         self.store.remove_recipe(rid)
         self.show("recipes")
+        self.notify("Recept je obrisan.","success")
 
     def recipe_form(self,rec=None):
         self.tab="recipes"
@@ -546,6 +635,7 @@ class PiggyApp(App):
             r=recipe(title.text,[f.text for f in fields],rec["id"] if rec else None)
             self.store.put_recipe(r)
             self.show("recipes")
+            self.notify("Recept je spremljen.","success")
         c.add_widget(button("Spremi recept",lambda:self.guard(save)))
         c.add_widget(button("Odustani",lambda:self.show("recipes"),False))
         b.add_widget(c)
@@ -553,13 +643,14 @@ class PiggyApp(App):
     def events(self):
         b=self.shell("Povijest","Povijest kolinja, vaganja i ukupni izvještaji.")
         if self.store.data["events"]:
-            b.add_widget(button("Izvezi ukupnu evidenciju (PDF)",lambda:self.guard(lambda:self.export("kolinje-ukupna-evidencija.pdf","application/pdf",history_pdf(self.store.data["events"])))))
+            b.add_widget(button("Izvezi ukupnu evidenciju (PDF)",lambda:self.guard(lambda:self.export(report_filename("Ukupna evidencija"),"application/pdf",history_pdf(self.store.data["events"])))))
         c=card()
         title=field("Naziv novog kolinja")
         c.add_widget(title)
         def add():
             eid=self.store.add_event(title.text)
             self.event_detail(eid)
+            self.notify("Kolinje je spremljeno.","success")
         c.add_widget(button("+ Novo kolinje",lambda:self.guard(add)))
         b.add_widget(c)
         for e in reversed(self.store.data["events"]):
@@ -578,6 +669,7 @@ class PiggyApp(App):
     def delete_event(self,eid):
         self.store.remove_event(eid)
         self.show("events")
+        self.notify("Kolinje je obrisano.","success")
 
     def event_detail(self,eid):
         e=self.store.event(eid)
@@ -590,7 +682,7 @@ class PiggyApp(App):
         for i,amount in enumerate(t["spices_g"]):
             c.add_widget(spice_row(i,fmt(amount)+" g")[0])
         b.add_widget(c)
-        b.add_widget(button("Izvezi vagarski list (PDF)",lambda:self.guard(lambda:self.export("kolinje-vagarski-list.pdf","application/pdf",pdf_report(self.store.event(eid))))))
+        b.add_widget(button("Izvezi vagarski list (PDF)",lambda:self.guard(lambda:self.export(report_filename(self.store.event(eid)["name"]),"application/pdf",pdf_report(self.store.event(eid))))))
         b.add_widget(button("+ Novo vaganje",lambda:self.open_calc(event_id=eid)))
         for i,batch in enumerate(e["batches"],1):
             c=card()
@@ -601,15 +693,15 @@ class PiggyApp(App):
             def remove(bid=batch["id"]):
                 self.store.remove_batch(eid,bid)
                 self.event_detail(eid)
+                self.notify("Vaganje je obrisano.","success")
             c.add_widget(button("Obriši vaganje",lambda fn=remove:self.confirm("Obrisati ovo vaganje?",fn),False))
             b.add_widget(c)
         row=box(False,height=48)
-        row.add_widget(button("Izvezi CSV",lambda:self.guard(lambda:self.export("piggy-vagarski-list.csv","text/csv",csv_report(e))),False))
+        row.add_widget(button("Izvezi CSV",lambda:self.guard(lambda:self.export(report_filename(e["name"],extension="csv"),"text/csv",csv_report(e))),False))
         b.add_widget(row)
         b.add_widget(button("Natrag na povijest",lambda:self.show("events"),False))
         def delete():
-            self.store.remove_event(eid)
-            self.show("events")
+            self.delete_event(eid)
         b.add_widget(button("Obriši kolinje",lambda:self.confirm("Obrisati kolinje i sva vaganja?",delete),color=RED))
 
     def backup(self):
@@ -657,6 +749,7 @@ class PiggyApp(App):
         activity.unbind(on_activity_result=self.import_result)
         self.pending_import = False
         if result != -1 or intent is None:
+            Clock.schedule_once(lambda dt:self.notify("Uvoz je otkazan."),0)
             return
         stream = None
         try:
@@ -680,7 +773,7 @@ class PiggyApp(App):
             raw = base64.b64decode(str(encoded))
             Clock.schedule_once(lambda dt:self.guard(lambda:self.review_import(raw)),0)
         except Exception:
-            Clock.schedule_once(lambda dt:self.notify("JSON datoteku nije moguće učitati."),0)
+            Clock.schedule_once(lambda dt:self.notify("JSON datoteku nije moguće učitati.","error"),0)
         finally:
             if stream is not None:
                 stream.close()
@@ -688,29 +781,19 @@ class PiggyApp(App):
     def review_import(self, raw):
         data = validate_backup(raw)
         count = sum(len(e["batches"]) for e in data["events"])
-        body = box(padding=14)
-        body.add_widget(label(f'{len(data["recipes"])} recepata · {len(data["events"])} kolinja · {count} vaganja',14,50,align="center"))
-        body.add_widget(label("Uvoz zamjenjuje postojeću evidenciju.\nPrije uvoza izvezite trenutnu kopiju.",14,78,align="center"))
-        p = Popup(title="Uvoz sigurnosne kopije",content=body,size_hint=(.92,None),height=dp(300))
-        row = box(False,height=48)
-        row.add_widget(button("Odustani",p.dismiss,False))
         def restore():
-            p.dismiss()
-            def apply():
-                self.store.restore(raw)
-                self.show("events")
-                self.notify("Sigurnosna kopija je uvezena.")
-            self.guard(apply)
-        row.add_widget(button("Uvezi",restore))
-        body.add_widget(row)
-        p.open()
+            self.store.restore(raw)
+            self.show("events")
+            self.notify("Sigurnosna kopija je uvezena.","success")
+        message=f'{len(data["recipes"])} recepata · {len(data["events"])} kolinja · {count} vaganja\n\nUvoz zamjenjuje postojeću evidenciju. Prije uvoza izvezite trenutnu kopiju.'
+        self.queue_dialog("Uvoz sigurnosne kopije",message,"info",restore,"Uvezi")
 
     def export(self, filename, mime, data):
         if platform != "android":
             path=Path(self.user_data_dir)/filename
             path.parent.mkdir(parents=True,exist_ok=True)
             path.write_bytes(data)
-            self.notify("Spremljeno: "+str(path))
+            self.notify("Spremljeno:\n"+path.name,"success","Datoteka je spremljena")
             return
         from android import activity
         from jnius import autoclass
@@ -721,8 +804,11 @@ class PiggyApp(App):
         intent=Intent(Intent.ACTION_CREATE_DOCUMENT)
         intent.addCategory(Intent.CATEGORY_OPENABLE)
         intent.setType(mime)
-        intent.putExtra(Intent.EXTRA_TITLE,filename)
-        self.pending_export=data
+        # Explicit Java String avoids ambiguous Pyjnius putExtra overloads.
+        from jnius import cast
+        JString=autoclass("java.lang.String")
+        intent.putExtra(Intent.EXTRA_TITLE,cast("java.lang.String",JString(filename)))
+        self.pending_export=(filename,data)
         activity.bind(on_activity_result=self.export_result)
         try:
             PythonActivity.mActivity.startActivityForResult(intent,701)
@@ -737,13 +823,19 @@ class PiggyApp(App):
         from android import activity
         from jnius import autoclass
         activity.unbind(on_activity_result=self.export_result)
-        data=self.pending_export
+        pending=self.pending_export
         self.pending_export=None
-        if result!=-1 or intent is None or data is None:
+        if pending is None:
+            return
+        filename,data=pending
+        if result!=-1 or intent is None:
+            Clock.schedule_once(lambda dt:self.notify("Izvoz je otkazan."),0)
             return
         try:
             ctx=autoclass("org.kivy.android.PythonActivity").mActivity
-            stream=ctx.getContentResolver().openOutputStream(intent.getData())
+            resolver=ctx.getContentResolver()
+            uri=intent.getData()
+            stream=resolver.openOutputStream(uri,"wt")
             if stream is None:
                 raise IOError("No output stream")
             try:
@@ -751,9 +843,23 @@ class PiggyApp(App):
                 stream.flush()
             finally:
                 stream.close()
-            Clock.schedule_once(lambda dt:self.notify("Datoteka je spremljena."),0)
+            # The provider may rename the document (e.g. if the name exists).
+            actual=filename
+            try:
+                cursor=resolver.query(uri,None,None,None,None)
+                if cursor is not None:
+                    try:
+                        if cursor.moveToFirst():
+                            idx=cursor.getColumnIndex("_display_name")
+                            if idx>=0:
+                                actual=str(cursor.getString(idx) or filename)
+                    finally:
+                        cursor.close()
+            except Exception:
+                pass
+            Clock.schedule_once(lambda dt:self.notify(actual,"success","Datoteka je spremljena"),0)
         except Exception:
-            Clock.schedule_once(lambda dt:self.notify("Izvoz nije uspio."),0)
+            Clock.schedule_once(lambda dt:self.notify("Datoteku nije moguće spremiti. Provjerite odabranu lokaciju i pokušajte ponovno.","error","Izvoz nije uspio"),0)
 
 
 if __name__=="__main__":
