@@ -82,6 +82,10 @@ def fmt(n):
     return f"{n:,.1f}".replace(",", " ").replace(".", ",")
 
 
+def kg(n):
+    return f"{n / 1000:,.3f}".rstrip("0").rstrip(".").replace(",", " ").replace(".", ",")
+
+
 class PiggyApp(App):
     title = "Piggy"
 
@@ -234,13 +238,13 @@ class PiggyApp(App):
             pending[0]=batch
             result.clear_widgets()
             result.add_widget(label("03  IZRAČUN SASTOJAKA",13,28,MUTED,True))
-            result.add_widget(label(f'Meso  {fmt(batch["meat_g"]/1000)} kg',22,36,GREEN,True))
+            result.add_widget(label(f'Meso  {kg(batch["meat_g"])} kg',22,36,GREEN,True))
             for spice, amount in zip(SPICES,batch["spices_g"]):
                 row=box(False,height=34)
                 row.add_widget(label(spice,15,34))
                 row.add_widget(label(fmt(amount)+" g",17,34,GREEN,True,"right"))
                 result.add_widget(row)
-            result.add_widget(label(f'Ukupna smjesa  {fmt(batch["total_g"]/1000)} kg',17,42,GREEN,True))
+            result.add_widget(label(f'Ukupna smjesa  {kg(batch["total_g"])} kg',17,42,GREEN,True))
             save.disabled=False
         b.add_widget(button("Izračunaj sastojke",lambda: self.guard(run_calc)))
         b.add_widget(result)
@@ -260,10 +264,11 @@ class PiggyApp(App):
                 raise ValueError("Prvo izračunajte sastojke.")
             eid=emap.get(espinner.text) if espinner else None
             if event_name.text.strip():
-                eid=self.store.add_event(event_name.text)
-            if not eid:
+                eid=self.store.add_event(event_name.text, pending[0])
+            elif eid:
+                self.store.add_batch(eid,pending[0])
+            else:
                 raise ValueError("Odaberite ili dodajte kolinje.")
-            self.store.add_batch(eid,pending[0])
             pending[0]=None
             save.disabled=True
             self.tab="events"
@@ -332,7 +337,7 @@ class PiggyApp(App):
             c=card()
             t=totals(e["batches"])
             c.add_widget(label(e["name"],20,38,bold=True))
-            c.add_widget(label(f'{len(e["batches"])} vaganja  ·  {fmt(t["meat_g"]/1000)} kg mesa',14,36,MUTED))
+            c.add_widget(label(f'{len(e["batches"])} vaganja  ·  {kg(t["meat_g"])} kg mesa',14,36,MUTED))
             c.add_widget(button("Otvori",lambda eid=e["id"]:self.event_detail(eid)))
             b.add_widget(c)
         b.add_widget(button("Izvezi sigurnosnu kopiju (JSON)",lambda:self.guard(self.backup),False))
@@ -343,8 +348,8 @@ class PiggyApp(App):
         b=self.shell(e["name"],"Vagarski list i ukupne količine.")
         t=totals(e["batches"])
         c=card()
-        c.add_widget(label(f'{fmt(t["meat_g"]/1000)} kg mesa',23,42,GREEN,True))
-        c.add_widget(label(f'{len(e["batches"])} vaganja · {fmt(t["total_g"]/1000)} kg smjese',15,38,MUTED))
+        c.add_widget(label(f'{kg(t["meat_g"])} kg mesa',23,42,GREEN,True))
+        c.add_widget(label(f'{len(e["batches"])} vaganja · {kg(t["total_g"])} kg smjese',15,38,MUTED))
         for spice,amount in zip(SPICES,t["spices_g"]):
             c.add_widget(label(f'{spice}: {fmt(amount)} g',15,28))
         b.add_widget(c)
@@ -352,7 +357,7 @@ class PiggyApp(App):
         for i,batch in enumerate(e["batches"],1):
             c=card()
             c.add_widget(label(f'{i}. {batch["recipe"]["name"]}',17,38,bold=True))
-            c.add_widget(label(f'{fmt(batch["meat_g"]/1000)} kg mesa',15,28,GREEN,True))
+            c.add_widget(label(f'{kg(batch["meat_g"])} kg mesa',15,28,GREEN,True))
             for spice,rate,amount in zip(SPICES,batch["recipe"]["rates"],batch["spices_g"]):
                 c.add_widget(label(f'{spice}  ({rate:g} %)  {fmt(amount)} g',14,27,MUTED))
             def remove(bid=batch["id"]):

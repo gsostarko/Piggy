@@ -84,7 +84,7 @@ class Store:
                     name(event["name"])
                     for batch in event["batches"]:
                         recipe(batch["recipe"]["name"], batch["recipe"]["rates"], batch["recipe"]["id"])
-                        number(batch["meat_g"])
+                        number(batch["meat_g"], 20000000000)
                         if len(batch["spices_g"]) != 5:
                             raise ValueError("Neispravno vaganje.")
                 self.data = loaded
@@ -111,8 +111,8 @@ class Store:
     def remove_recipe(self, ident):
         self.change(lambda d: d.update(recipes=[r for r in d["recipes"] if r["id"] != ident]))
 
-    def add_event(self, title):
-        event = {"id": new_id(), "name": name(title), "created": now(), "batches": []}
+    def add_event(self, title, first_batch=None):
+        event = {"id": new_id(), "name": name(title), "created": now(), "batches": [first_batch] if first_batch else []}
         self.change(lambda d: d["events"].append(event))
         return event["id"]
 
